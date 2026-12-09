@@ -1,11 +1,12 @@
-// Launch EV Radar: a token-radar-01 entry (Node 22, standard library only, deterministic).
+// Launch EV Radar v4: a token-radar-01 entry (Node 22, standard library only, deterministic).
 //
 // Reads the sealed snapshot at /input/snapshot.json (or --input <file|dir>), scores every
 // protocol that records no token with the expected-value model in lib/model.ts
-// (EV = implied FDV x P(launch) x farmability, multiples measured from the snapshot's own
-// token-bearing peers), writes the ranked board to /output/board.json and the dashboard's
-// data to /output/data.js, copies dashboard/ and screenshots/ to /output, and writes
-// /output/dossier.json with buildDossier from vendor/makefun-board.ts.
+// (EV = implied FDV x P(launch) x farmability; category multiples measured from the snapshot's
+// own token-bearing peers with credibility-weighted shrinkage), writes the ranked board to
+// /output/board.json and the dashboard's data to /output/data.js, copies dashboard/ and
+// screenshots/ to /output, and writes /output/dossier.json with buildDossier from
+// vendor/makefun-board.ts.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
