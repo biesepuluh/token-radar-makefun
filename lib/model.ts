@@ -1,4 +1,4 @@
-// Launch EV Radar model v3 (token-radar-01): one sealed DefiLlama snapshot in, one ranked board out.
+// Launch EV Radar model v4 (token-radar-01): one sealed DefiLlama snapshot in, one ranked board out.
 //
 // The board ranks protocols that record no token by expected value (EV), the dollar figure the
 // gate sorts on:
@@ -8,28 +8,40 @@
 //   farmability  = dilution discount x heat discount x category friction x value-accrual factor
 //   EV           = implied FDV x P(launch) x farmability        (board.json: implied_value_usd)
 //
-// Everything is measured from the snapshot itself, no name is special-cased:
-// - Category multiples: each category's median mcap/TVL among its token-bearing peers (ratios
-//   winsorized), shrunk toward the global median by peer count, lifted to launch FDV, clamped.
-//   Each row also carries the FDV it would get at the global multiple, so a multiple resting on
-//   one or two peers is visibly a wide range, not a point claim.
-// - Category propensity is empirical: the share of the snapshot's protocols in the category that
-//   already record a token, shrunk toward the market-wide rate, blended 55/45 with a stated
-//   prior. A category whose members almost never record a token (risk curators: 5 of 39) scores
-//   low because the snapshot says so, not because a table asserts it.
-// - Value accrual: curators and capital allocators manage other people's vault assets, so a
-//   token would claim fees on that AUM, not the AUM itself; their farmability takes a stated
-//   0.82 accrual factor. A protocol whose slug extends a token-bearing parent's slug (a
-//   sub-brand deployment) takes a parent haircut and a flag, for the same reason.
+// v4's change is how the category multiple earns trust. In v3 a category's multiple was its
+// peers' median mcap/TVL shrunk by peer *count*, so a single small peer with an extreme ratio
+// still set the multiple for billion-dollar protocols: Risk Curators rested on one $11.8M peer
+// (ratio 2.98) and priced $2.75B curators at 0.74x, Prediction Market on one $6.6M peer whose
+// recorded mcap is 400x its TVL. v4 weights shrinkage by peer *credibility* instead: a peer
+// counts fully only at $50M+ of its own TVL (weight = min(1, peer TVL / $50M)), ratios are
+// winsorized to [0.005, 1.5], and the shrink weight is the summed credibility, so a lone small
+// peer moves the multiple only slightly off the market median. The peer count, summed
+// credibility and peer TVL behind every multiple are printed on the row, and each row still
+// carries the FDV at the market multiple so the range stays visible.
 //
-// Eligibility mirrors the house watchlist rule without its $50M floor: a protocol is ranked when
-// it records no token, is not a CEX, carries no version marker, and its name shows no wrapped /
-// staked / exchange product pattern. Canonical bridges (chain infrastructure whose token is the
-// chain's own) are excluded. Bridge and liquid-staking protocols that pass the product screens
-// are ranked in an "adjacent" tier with low launch propensity and a product-risk flag, because
-// their value may accrue to a parent or chain token instead of a launch of their own. Protocols
-// whose token already trades are never ranked; they are shown separately as the peer set the
-// multiples were measured from.
+// Three snapshot-derived screens v3 lacked, each a stated P(launch) haircut with a flag:
+// - Stablecoin ticker: a row whose name is itself a dollar-stablecoin ticker (USD + up to 3
+//   characters) or a stablecoin-issuer category. The stable asset is the product; governance
+//   and launch value typically sit with a parent ecosystem, so P takes x0.6.
+// - Chain-native: a protocol running only on a chain that shares its name (its slug equals or
+//   extends the chain's slug). Any launch competes with that chain's native asset, so P x0.8.
+// - Brand bridge: an adjacent-tier row named "<Brand> Bridge" is a product of a parent brand,
+//   not a standalone launch candidate, so P takes a further x0.85.
+//
+// Everything else is measured from the snapshot itself, no name is special-cased:
+// - Category propensity is empirical: the share of the snapshot's protocols in the category
+//   that already record a token, shrunk toward the market-wide rate, blended 55/45 with a
+//   stated prior (risk curators record a token in 5 of 39, so their propensity is pulled down
+//   by the data, in the open).
+// - Value accrual: curators and capital allocators manage other people's vault assets, so a
+//   token would claim fees on that AUM, not the AUM itself; farmability takes x0.82. A
+//   sub-brand of a token-bearing parent (slug extends the parent's) takes a parent haircut.
+//
+// Eligibility mirrors the house watchlist rule without its $50M floor: a protocol is ranked
+// when it records no token, is not a CEX or canonical bridge, and its name shows no wrapped /
+// staked / exchange product pattern. Bridge and liquid-staking protocols that pass the product
+// screens rank in an "adjacent" tier with haircuts and flags. Protocols whose token already
+// trades are never ranked; they are shown separately as the peer set the multiples came from.
 
 export interface SnapshotProtocol {
   slug: string;
@@ -52,7 +64,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'launch-ev-3';
+export const MODEL_VERSION = 'launch-ev-4';
 
 /** Model constants, stated on the dashboard so a reader can audit every number. */
 export const MODEL = {
@@ -61,7 +73,9 @@ export const MODEL = {
   multiple_max: 1.6,
   shrink_k: 8,
   winsor_lo: 0.005,
-  winsor_hi: 3,
+  winsor_hi: 1.5,
+  /** A peer counts fully toward its category multiple only at this much TVL of its own. */
+  peer_cred_tvl_usd: 50_000_000,
   size_floor: 0.6,
   weights: { category: 0.3, size: 0.25, age: 0.2, momentum: 0.15, chains: 0.1 },
   p_min: 0.04,
@@ -69,29 +83,36 @@ export const MODEL = {
   adjacent_p_haircut: 0.55,
   adjacent_farm_haircut: 0.85,
   versioned_p_haircut: 0.85,
-  /** Empirical propensity: shrink the category's token-recorded rate toward the market rate
-   *  with this many pseudo-protocols, then blend empirical 0.55 / prior 0.45. */
   propensity_shrink_k: 12,
   propensity_empirical_weight: 0.55,
-  /** Curators/allocators manage vault AUM for others; a token claims fees, not the AUM. */
   accrual_haircut: 0.82,
-  /** A sub-brand deployment of a token-bearing parent: value likely accrues to the parent. */
   parent_p_haircut: 0.85,
+  /** Name is itself a USD stablecoin ticker (or stablecoin-issuer category): the asset is the
+   *  product and governance sits with a parent ecosystem. */
+  stablecoin_p_haircut: 0.6,
+  /** Runs only on a chain sharing its name: a launch competes with the chain's native asset. */
+  chain_native_p_haircut: 0.8,
+  /** Adjacent-tier "<Brand> Bridge": a parent brand's product, not a standalone launch. */
+  brand_bridge_p_haircut: 0.85,
 };
 
 export interface CategoryMultiple {
   category: string;
   peers: number;
   peer_median: number | null;
+  /** Summed peer credibility: each peer weighs min(1, its TVL / $50M). */
+  credibility: number;
+  peer_tvl_usd: number;
   multiple: number;
 }
 
 export interface ScoreParts {
   multiple: number;
   peer_count: number;
+  peer_credibility: number;
+  peer_tvl_usd: number;
   size_factor: number;
   fdv_usd: number;
-  /** The same FDV at the market-wide multiple: the sensitivity a thin peer base hides. */
   fdv_at_global_usd: number;
   p_category: number;
   p_category_prior: number;
@@ -126,12 +147,13 @@ export interface BoardRow {
   implied_value_usd: number;
   model: ScoreParts;
   risk_flags: string[];
-  /** The farm plan's headline numbers, so the board itself shows what farming costs. */
   capital_usd: number;
   hold_days: number;
   farm_summary: string;
-  /** Slug of a token-bearing parent this deployment extends, when the snapshot shows one. */
   parent_slug: string | null;
+  stablecoin_ticker: boolean;
+  chain_native: boolean;
+  brand_bridge: boolean;
   farm_steps: string[];
 }
 
@@ -150,10 +172,10 @@ export interface CategoryStat {
   category: string;
   rows: number;
   peers: number;
+  credibility: number;
   multiple: number;
   median_ev_usd: number;
   top_slug: string;
-  /** Snapshot counts behind the empirical propensity, shown in the model audit. */
   snapshot_protocols: number;
   snapshot_token_recorded: number;
   propensity_prior: number;
@@ -168,7 +190,6 @@ export interface RadarData {
   model_version: string;
   model: typeof MODEL;
   global_multiple: number;
-  /** Share of all snapshot protocols that record a token: the propensity shrinkage target. */
   global_token_rate: number;
   scanned: number;
   watchlist_size: number;
@@ -192,6 +213,7 @@ const DAY_MS = 86_400_000;
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 const clamp01 = (v: number): number => clamp(v, 0, 1);
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+const round2 = (n: number): number => Math.round(n * 1e2) / 1e2;
 
 export function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
@@ -210,16 +232,11 @@ export function isPreToken(p: SnapshotProtocol): boolean {
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 const PRODUCT_WORD = /\b(wrapped|staked|staking)\b/i;
 const EXCHANGE_PREFIX = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/;
-/** Bare-ticker names (WBTC, USDT0, CCIP) and staked-asset naming (stHYPE, sBTC) mark a wrapped
- *  or staked product of a token that already trades, not a protocol awaiting its own launch. */
 const TICKER_NAME = /^[A-Za-z]{1,3}[A-Z0-9]{2,6}$/;
 const STAKED_TICKER = /^st[A-Z]/;
 const BTC_PRODUCT = /BTC|Bitcoin/i;
 const ADJACENT_CATS = new Set(['Bridge', 'Cross Chain Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC']);
 
-/** A versioned deployment (name ends in V2/V3/2.0): ranked, but only the largest version of a
- *  protocol family, with a probability haircut and a flag, since a parent token may exist
- *  off-record. The house watchlist excludes these; the board, as the wider radar, does not. */
 export function isVersioned(p: SnapshotProtocol): boolean {
   return VERSIONED.test(p.name);
 }
@@ -241,6 +258,31 @@ export function tierOf(p: SnapshotProtocol): Tier {
   return 'core';
 }
 
+// ---------------------------------------------------------------- snapshot screens (v4)
+
+const STABLECOIN_TICKER = /^USD[A-Z0-9]{0,3}$/;
+
+/** The row's name is itself a dollar-stablecoin ticker, or its category issues one. */
+export function isStablecoinTicker(p: SnapshotProtocol): boolean {
+  return STABLECOIN_TICKER.test(p.name) || p.category === 'Stablecoin Issuer' || p.category === 'Dual-Token Stablecoin';
+}
+
+function chainSlug(chain: string): string {
+  return chain.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+/** Runs only on a chain that shares the protocol's name: slug equals or extends the chain slug. */
+export function isChainNative(p: SnapshotProtocol): boolean {
+  if (p.chains.length !== 1) return false;
+  const cs = chainSlug(p.chains[0]!);
+  return cs.length >= 3 && (p.slug === cs || p.slug.startsWith(`${cs}-`));
+}
+
+/** An adjacent-tier "<Brand> Bridge": a parent brand's product surface. */
+export function isBrandBridge(p: SnapshotProtocol, tier: Tier): boolean {
+  return tier === 'adjacent' && / Bridge$/.test(p.name);
+}
+
 // ---------------------------------------------------------------- multiples
 
 function median(values: number[]): number {
@@ -249,29 +291,37 @@ function median(values: number[]): number {
   return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
 
-/** Category FDV multiples measured from the snapshot's token-bearing peers (CEX peers excluded:
- *  exchange tokens price exchange equity, not protocol TVL). */
+/** Category FDV multiples from the snapshot's token-bearing peers (CEX peers excluded: exchange
+ *  tokens price exchange equity, not protocol TVL). Ratios are winsorized to [0.005, 1.5] so a
+ *  recorded mcap hundreds of times its TVL cannot set a multiple, and shrinkage toward the
+ *  market median is weighted by peer credibility (a peer weighs min(1, TVL/$50M)), so one
+ *  small peer barely moves a multiple that will price protocols a hundred times its size. */
 export function categoryMultiples(snapshot: Snapshot): { global: number; byCategory: Map<string, CategoryMultiple> } {
   const peers = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.category !== 'CEX');
   const ratio = (p: SnapshotProtocol): number => clamp(p.mcap_usd! / p.tvl_usd, MODEL.winsor_lo, MODEL.winsor_hi);
+  const cred = (p: SnapshotProtocol): number => Math.min(1, p.tvl_usd / MODEL.peer_cred_tvl_usd);
   const global = peers.length > 0 ? median(peers.map(ratio)) : 0.25;
-  const grouped = new Map<string, number[]>();
+  const grouped = new Map<string, SnapshotProtocol[]>();
   for (const p of peers) {
     const key = p.category ?? 'Other';
     const list = grouped.get(key) ?? [];
-    list.push(ratio(p));
+    list.push(p);
     grouped.set(key, list);
   }
   const byCategory = new Map<string, CategoryMultiple>();
   const cats = new Set(snapshot.protocols.map((p) => p.category ?? 'Other'));
   for (const cat of cats) {
     const list = grouped.get(cat) ?? [];
-    const peerMedian = list.length > 0 ? median(list) : null;
-    const shrunk = peerMedian === null ? global : (list.length / (list.length + MODEL.shrink_k)) * peerMedian + (MODEL.shrink_k / (list.length + MODEL.shrink_k)) * global;
+    const peerMedian = list.length > 0 ? median(list.map(ratio)) : null;
+    const credibility = list.reduce((sum, p) => sum + cred(p), 0);
+    const k = MODEL.shrink_k;
+    const shrunk = peerMedian === null ? global : (credibility / (credibility + k)) * peerMedian + (k / (credibility + k)) * global;
     byCategory.set(cat, {
       category: cat,
       peers: list.length,
       peer_median: peerMedian === null ? null : round4(peerMedian),
+      credibility: round2(credibility),
+      peer_tvl_usd: list.reduce((sum, p) => sum + p.tvl_usd, 0),
       multiple: round4(clamp(shrunk * MODEL.fdv_uplift, MODEL.multiple_min, MODEL.multiple_max)),
     });
   }
@@ -285,10 +335,6 @@ export function sizeFactor(tvl: number): number {
 
 // ---------------------------------------------------------------- launch probability
 
-/** Prior launch propensity by category, 0..1: how often the category's economics point at a
- *  governance/points token of its own. This is only the prior half of the blend below; the
- *  snapshot's own token-recorded rate carries the larger weight, so a prior the data contradicts
- *  (risk curators prior 0.52, snapshot rate 5 of 39) is pulled down by the data, in the open. */
 const CATEGORY_PROPENSITY: Record<string, number> = {
   Dexs: 0.8, Derivatives: 0.82, 'Prediction Market': 0.85, Launchpad: 0.85, Lending: 0.72,
   Yield: 0.7, 'Yield Aggregator': 0.68, 'Leveraged Farming': 0.7, CDP: 0.66, 'Basis Trading': 0.62,
@@ -317,12 +363,8 @@ export interface CategoryPropensity {
   blended: number;
 }
 
-/** Empirical launch propensity from the snapshot itself: for each category, the share of its
- *  protocols (CEX excluded: exchange tokens price equity, not protocol launches) that already
- *  record a token, shrunk toward the market-wide rate so a 3-protocol category cannot swing the
- *  board, then blended with the prior. Survivorship cuts both ways and is stated on the page:
- *  a token can lift TVL into the snapshot, so the raw rate overstates a launch chance; the
- *  shrinkage and the prior blend are the correction, and both numbers stay visible. */
+/** Empirical launch propensity: each category's share of snapshot protocols already recording
+ *  a token (CEX excluded), shrunk toward the market rate, blended with the stated prior. */
 export function categoryPropensities(snapshot: Snapshot): { globalRate: number; byCategory: Map<string, CategoryPropensity> } {
   const pool = snapshot.protocols.filter((p) => p.category !== 'CEX');
   const recorded = pool.filter((p) => !isPreToken(p)).length;
@@ -357,19 +399,14 @@ export function categoryPropensities(snapshot: Snapshot): { globalRate: number; 
   return { globalRate: round4(globalRate), byCategory };
 }
 
-/** Categories that manage other people's vault assets: a launch token would claim a fee stream
- *  on the AUM, not the AUM itself, so the capturable share of FDV is discounted (accrual). */
 const ACCRUAL_CATS = new Set(['Risk Curators', 'Onchain Capital Allocator']);
 
 export function accrualOf(p: SnapshotProtocol): number {
   return p.category !== null && ACCRUAL_CATS.has(p.category) ? MODEL.accrual_haircut : 1;
 }
 
-/** Parent detection from snapshot slugs alone: a protocol whose slug extends another protocol's
- *  slug at a word boundary (sentora-curator extends a sentora parent, morpho-blue a morpho one)
- *  is a sub-brand deployment. When that parent records a token, the sub-brand's launch value
- *  likely accrues to the parent's token, so P(launch) takes the parent haircut and the row is
- *  flagged. The longest matching parent slug wins; a protocol is never its own parent. */
+/** Parent detection from snapshot slugs: a slug extending another protocol's slug at a word
+ *  boundary is a sub-brand deployment; the longest matching parent wins. */
 export function parentOf(p: SnapshotProtocol, bySlug: Map<string, SnapshotProtocol>): SnapshotProtocol | null {
   let best: SnapshotProtocol | null = null;
   for (const other of bySlug.values()) {
@@ -383,17 +420,14 @@ export function pSize(tvl: number): number {
   return round4(1 / (1 + Math.exp(-(Math.log10(Math.max(tvl, 1)) - 7.6) * 1.6)));
 }
 
-/** Momentum, deliberately dampened: seven days of TVL is mostly noise and incentive timing, so
- *  the term saturates at +/-30% and moves P(launch) by at most 0.15 x 0.25. The risk flags use
- *  the same thresholds (-8% falling, +35% spiked), so the score and the flags never disagree
- *  about what counts as a move. */
+/** Momentum, dampened: seven days of TVL is mostly noise, so the term saturates at +/-30% and
+ *  the risk flags use the same thresholds (-8% falling, +35% spiked) as the score. */
 export function pMomentum(change7d: number | null): number {
   if (change7d === null) return 0.45;
   return round4(clamp01(0.5 + clamp(change7d, -30, 30) / 120));
 }
 
-/** Age sweet spot: proven for a year or two yet still tokenless scores highest; brand-new and
- *  many-years-stale protocols score lower. Unknown listing date is scored cautiously. */
+/** Age sweet spot: proven for a year or two yet still tokenless scores highest. */
 export function pAge(age: number | null): number {
   if (age === null) return 0.45;
   if (age < 90) return round4(0.35 + (age / 90) * 0.25);
@@ -411,13 +445,23 @@ export function pChains(count: number): number {
   return 0.92;
 }
 
-/** Dilution and friction: a $2B protocol splits any airdrop across far more wallets than a $10M
- *  one; hot momentum draws farmers; RWA/chain/payment categories add KYC or activity friction. */
+/** Dilution and friction: a $2B protocol splits any airdrop across far more wallets than a
+ *  $10M one; hot momentum draws farmers; RWA/chain/payment categories add friction. */
 export function farmabilityOf(p: SnapshotProtocol, momentum: number): number {
   const dilution = 1 / (1 + 0.42 * Math.max(0, Math.log10(Math.max(p.tvl_usd, 1) / 8e6)));
   const heat = 1 - 0.12 * momentum;
   const friction = p.category === 'RWA' ? 0.85 : p.category === 'Chain' ? 0.8 : p.category === 'Payments' ? 0.85 : p.category === 'Insurance' ? 0.9 : 1;
   return round4(clamp(dilution * heat * friction, 0.3, 1));
+}
+
+export interface Screens {
+  stablecoin: boolean;
+  chainNative: boolean;
+  brandBridge: boolean;
+}
+
+export function screensOf(p: SnapshotProtocol, tier: Tier): Screens {
+  return { stablecoin: isStablecoinTicker(p), chainNative: isChainNative(p), brandBridge: isBrandBridge(p, tier) };
 }
 
 export function scoreProtocol(
@@ -428,6 +472,7 @@ export function scoreProtocol(
   globalMultiple: number,
   tier: Tier,
   parent: SnapshotProtocol | null,
+  screens: Screens,
 ): ScoreParts {
   const cat = multiples.get(p.category ?? 'Other')!;
   const prop = propensities.get(p.category ?? 'Other')!;
@@ -440,17 +485,24 @@ export function scoreProtocol(
   const pm = pMomentum(p.change_7d);
   const pn = pChains(p.chains.length);
   const w = MODEL.weights;
-  // Haircuts, each stated on the dashboard: an adjacent (bridge/staking) protocol's launch, if
-  // any, likely accrues to a parent or chain token; a versioned deployment carries parent-token
-  // uncertainty; a sub-brand of a token-bearing parent likely accrues to that parent's token.
+  // Every haircut is stated on the dashboard and flagged on the row: adjacent bridge/staking
+  // economics, versioned deployments, token-bearing parents, stablecoin tickers, chain-native
+  // deployments and brand bridges all make an own-token launch less likely or less capturable.
   const parentHaircut = parent !== null && !isPreToken(parent) ? MODEL.parent_p_haircut : 1;
-  const haircut = (tier === 'adjacent' ? MODEL.adjacent_p_haircut : 1) * (isVersioned(p) ? MODEL.versioned_p_haircut : 1) * parentHaircut;
+  const haircut =
+    (tier === 'adjacent' ? MODEL.adjacent_p_haircut : 1) *
+    (isVersioned(p) ? MODEL.versioned_p_haircut : 1) *
+    parentHaircut *
+    (screens.stablecoin ? MODEL.stablecoin_p_haircut : 1) *
+    (screens.chainNative ? MODEL.chain_native_p_haircut : 1) *
+    (screens.brandBridge ? MODEL.brand_bridge_p_haircut : 1);
   const pLaunch = round4(clamp((w.category * pc + w.size * ps + w.age * pa + w.momentum * pm + w.chains * pn) * haircut, MODEL.p_min, MODEL.p_max));
   const accrual = accrualOf(p);
   const farm = round4(clamp(farmabilityOf(p, pm) * (tier === 'adjacent' ? MODEL.adjacent_farm_haircut : 1) * accrual, 0.3, 1));
   const ev = Math.max(1, Math.round(fdv * pLaunch * farm));
   return {
-    multiple: cat.multiple, peer_count: cat.peers, size_factor: sf, fdv_usd: fdv, fdv_at_global_usd: fdvAtGlobal,
+    multiple: cat.multiple, peer_count: cat.peers, peer_credibility: cat.credibility, peer_tvl_usd: cat.peer_tvl_usd,
+    size_factor: sf, fdv_usd: fdv, fdv_at_global_usd: fdvAtGlobal,
     p_category: pc, p_category_prior: prop.prior, p_category_empirical: prop.empirical,
     p_size: ps, p_age: pa, p_momentum: pm, p_chains: pn,
     p_launch: pLaunch, tier_haircut: round4(haircut), accrual, farmability: farm, ev_usd: ev, score: 0,
@@ -459,7 +511,7 @@ export function scoreProtocol(
 
 // ---------------------------------------------------------------- risk flags
 
-export function riskFlags(p: SnapshotProtocol, age: number | null, tier: Tier, peerCount: number, parent: SnapshotProtocol | null): string[] {
+export function riskFlags(p: SnapshotProtocol, age: number | null, tier: Tier, cat: CategoryMultiple, parent: SnapshotProtocol | null, screens: Screens): string[] {
   const flags: string[] = [];
   if (p.change_7d !== null && p.change_7d <= -8) flags.push(`TVL falling (${p.change_7d.toFixed(1)}% in 7d): momentum term already cut; verify the bleed has stopped before sizing up`);
   if (p.change_7d !== null && p.change_7d >= 35) flags.push(`TVL spiked +${Math.round(p.change_7d)}% in 7d: incentive-driven spikes often reverse; stage entries over two weeks`);
@@ -468,22 +520,22 @@ export function riskFlags(p: SnapshotProtocol, age: number | null, tier: Tier, p
   if (age === null) flags.push('Listing date unrecorded: age scored cautiously');
   if (p.chains.length === 1) flags.push(`Single-chain concentration (${p.chains[0]}): one chain incident ends the farm`);
   if (p.tvl_usd >= 1e9) flags.push('Crowded: $1B+ TVL dilutes any per-wallet share; farmability already discounts this');
-  if (peerCount < 3) flags.push(`Thin peer base: the FDV multiple rests on ${peerCount} token-bearing peer${peerCount === 1 ? '' : 's'}; read FDV as a range (see the at-market-multiple figure)`);
+  if (cat.credibility < 1) flags.push(`Thin peer base: the FDV multiple rests on ${cat.peers} token-bearing peer${cat.peers === 1 ? '' : 's'} with only ${cat.credibility.toFixed(1)} credibility (peer TVL counts fully at $50M+), so shrinkage holds it near the market multiple; read FDV as a range`);
+  else if (cat.peers < 3) flags.push(`Small peer base: ${cat.peers} token-bearing peers (${cat.credibility.toFixed(1)} credibility); read FDV as a range (see the at-market-multiple figure)`);
   if (accrualOf(p) < 1) flags.push('Curator/allocator AUM: this TVL is vault assets managed for others; a token would claim fees on it, so capturable value is discounted x0.82');
+  if (screens.stablecoin) flags.push('Stablecoin ticker: the name is itself a dollar-stablecoin asset, so governance and any launch value likely sit with a parent ecosystem (P haircut x0.6); confirm who would issue a new token before farming');
+  if (screens.chainNative) flags.push(`Chain-native: runs only on ${p.chains[0]}, the chain sharing its name, so a launch would compete with that chain's native asset (P haircut x0.8)`);
+  if (screens.brandBridge) flags.push('Brand bridge: a parent brand\'s bridge product, not a standalone launch candidate (P haircut x0.85 on top of the adjacent discount)');
   if (parent !== null && !isPreToken(parent)) flags.push(`Sub-brand of ${parent.name}, which already records a token: launch value may accrue to the parent token (P haircut x0.85)`);
   else if (parent !== null) flags.push(`Sub-brand deployment of ${parent.name}: confirm which entity would issue any token before farming`);
   if (tier === 'adjacent') flags.push('Bridge/staking economics: value may accrue to a parent or chain token');
   if (isVersioned(p)) flags.push('Versioned deployment: confirm the parent protocol has not already launched a token');
   if (p.category === 'RWA') flags.push('RWA: KYC or geo restrictions may limit who can farm');
-  if ((p.category === 'Stablecoin Issuer' || p.category === 'Dual-Token Stablecoin') || /^USD[A-Z0-9]{0,3}$/.test(p.name)) {
-    flags.push('Stablecoin economics: governance often sits with an existing ecosystem token; check who would issue a new one');
-  }
   return flags;
 }
 
 // ---------------------------------------------------------------- farm plans
 
-/** Deterministic per-slug hash: phrasing variants rotate by protocol, never by clock or chance. */
 function hashOf(slug: string): number {
   let h = 2166136261;
   for (let i = 0; i < slug.length; i++) {
@@ -528,7 +580,7 @@ function coreAction(p: SnapshotProtocol, capital: number, chain: string): string
   if (c.includes('dex') || c.includes('liquidity')) return `Provide $${capital} of liquidity to ${n}'s deepest pool on ${chain} and route a few real swaps through it so the wallet shows both LP and trader activity.`;
   if (c.includes('derivative') || c.includes('perpetual') || c.includes('options') || c.includes('synthetic') || c.includes('basis')) return `Deposit $${capital} of USDC margin on ${n} and open one small, hedged position; keep it open and adjust it weekly rather than churning size.`;
   if (c.includes('prediction')) return `Fund $${capital} on ${n} and take one small position in a liquid market, then hold or resolve it instead of flipping in and out.`;
-  if (c.includes('curator') || c.includes('allocator') || c.includes('yield') || c.includes('farm') || c.includes('leveraged')) return `Deposit $${capital} into a ${n} vault on ${chain} and keep the vault shares; pick the vault with the longest track record, not the highest headline APY.`;
+  if (c.includes('curator') || c.includes('allocator') || c.includes('yield') || c.includes('farm') || c.includes('leveraged')) return `Deposit $${capital} into a vault curated by ${n} on ${chain} (the vault carries the curator's name in the host app) and keep the vault shares; pick the vault with the longest track record, not the highest headline APY.`;
   if (c.includes('rwa')) return `Mint or buy $${capital} of ${n}'s yield asset on ${chain} and hold it in your own wallet; finish any KYC the issuer requires before depositing.`;
   if (c.includes('stable')) return `Mint or deposit $${capital} of ${n}'s stable asset on ${chain} and use it once in a partner app (a pool, a payment or a lend market) so usage is visible.`;
   if (c.includes('insurance')) return `Buy $${capital} of cover from ${n} on ${chain} for a position you actually hold, and keep the policy active to its term.`;
@@ -548,19 +600,16 @@ function depthAction(p: SnapshotProtocol, chain: string, secondChain: string | n
   if (c.includes('lend') || c.includes('cdp')) return `Repay part of the borrow and re-borrow a different amount a week later; varied, spaced actions look like use, identical loops look like farming.`;
   if (c.includes('dex')) return `Add a second, smaller LP position in a different ${n} pair and make one swap a week; two pools beat one pool touched once.`;
   if (c.includes('derivative') || c.includes('basis')) return `Close and reopen the hedge once at a different size, and keep total fees paid above a few dollars: volume and fees are what perps snapshots usually weigh.`;
-  if (c.includes('curator') || c.includes('allocator') || c.includes('yield')) return `Move a third of the deposit to a second ${n} vault on ${chain} so the wallet holds two vault positions across two snapshot windows.`;
+  if (c.includes('curator') || c.includes('allocator') || c.includes('yield')) return `Move a third of the deposit to a second ${n}-curated vault on ${chain} so the wallet holds two vault positions across two snapshot windows.`;
   if (c.includes('rwa')) return `Redeem and re-mint a small slice once, or add the asset to a lending market if one accepts it, so the wallet shows holding plus use.`;
   return `Make one more distinct action in ${n} (a second deposit, a vote, a referral-free invite or a settings change) so the wallet's history is not a single transaction.`;
 }
 
-/** Capital tiers: the plan's core size, a smaller starter, and a conviction size. Eligibility
- *  snapshots are usually duration- and activity-weighted, so the tiers buy presence, not rank. */
 export function capitalTiers(tvl: number): { starter: number; core: number; conviction: number } {
   const core = capitalFor(tvl);
   return { starter: Math.max(25, Math.round(core / 3)), core, conviction: core * 4 };
 }
 
-/** The one-line farm headline the board and top picks show before any click. */
 export function farmSummary(p: SnapshotProtocol, age: number | null): string {
   const tiers = capitalTiers(p.tvl_usd);
   const hold = holdDaysFor(age);
@@ -585,8 +634,6 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, tier: Tier, f
   const hold = holdDaysFor(age);
   const gas = capital >= 180 ? 8 : capital >= 75 ? 5 : 3;
   const steps: FarmStep[] = [];
-  // Concrete cadence: touches land on named days so the wallet is present in several weekly
-  // snapshot windows instead of one lucky guess at a snapshot date.
   const touches = [8, 15, 22, 29].filter((d) => d < hold);
   const touchText = touches.length > 0 ? `days ${touches.join(', ')}` : `day ${Math.max(7, hold - 7)}`;
 
@@ -664,9 +711,8 @@ export function buildBoard(snapshot: Snapshot): {
   const { globalRate, byCategory: propensities } = categoryPropensities(snapshot);
   const bySlug = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const watch = new Set(snapshot.watchlist);
-  const scored: { p: SnapshotProtocol; tier: Tier; parts: ScoreParts; age: number | null; parent: SnapshotProtocol | null }[] = [];
-  // One row per protocol family: when several versions of a protocol record no token, only the
-  // largest deployment is ranked, so a V2 and V3 never double-count the same launch.
+  const scored: { p: SnapshotProtocol; tier: Tier; parts: ScoreParts; age: number | null; parent: SnapshotProtocol | null; screens: Screens }[] = [];
+  // One row per protocol family: only the largest version of a versioned protocol is ranked.
   const versionedBest = new Map<string, SnapshotProtocol>();
   for (const p of snapshot.protocols) {
     if (!isVersioned(p) || tierOf(p) === 'excluded') continue;
@@ -678,19 +724,20 @@ export function buildBoard(snapshot: Snapshot): {
     const tier = tierOf(p);
     if (tier === 'excluded' && !watch.has(p.slug)) continue;
     if (isVersioned(p) && versionedBest.get(baseSlug(p.slug)) !== p && !watch.has(p.slug)) continue;
-    // A watchlist slug is always ranked, even if a screen above would set it aside: coverage of
-    // the house floor is never gambled on a heuristic.
+    // A watchlist slug is always ranked, even if a screen above would set it aside.
     const useTier: Tier = tier === 'excluded' ? 'core' : tier;
     const parent = parentOf(p, bySlug);
-    const parts = scoreProtocol(p, snapshot.as_of, byCategory, propensities, global, useTier, parent);
-    scored.push({ p, tier: useTier, parts, age: ageDays(snapshot.as_of, p.listed_at), parent });
+    const screens = screensOf(p, useTier);
+    const parts = scoreProtocol(p, snapshot.as_of, byCategory, propensities, global, useTier, parent, screens);
+    scored.push({ p, tier: useTier, parts, age: ageDays(snapshot.as_of, p.listed_at), parent, screens });
   }
   scored.sort((a, b) => b.parts.ev_usd - a.parts.ev_usd || (a.p.slug < b.p.slug ? -1 : 1));
   const evs = scored.map((s) => Math.log(Math.max(s.parts.ev_usd, 1)));
   const lo = Math.min(...evs);
   const hi = Math.max(...evs);
   const board = scored.map((s, i) => {
-    const flags = riskFlags(s.p, s.age, s.tier, s.parts.peer_count, s.parent);
+    const cat = byCategory.get(s.p.category ?? 'Other')!;
+    const flags = riskFlags(s.p, s.age, s.tier, cat, s.parent, s.screens);
     s.parts.score = hi > lo ? clamp(Math.round((100 * (Math.log(Math.max(s.parts.ev_usd, 1)) - lo)) / (hi - lo)), 1, 100) : 50;
     const tiers = capitalTiers(s.p.tvl_usd);
     return {
@@ -715,6 +762,9 @@ export function buildBoard(snapshot: Snapshot): {
       hold_days: holdDaysFor(s.age),
       farm_summary: farmSummary(s.p, s.age),
       parent_slug: s.parent?.slug ?? null,
+      stablecoin_ticker: s.screens.stablecoin,
+      chain_native: s.screens.chainNative,
+      brand_bridge: s.screens.brandBridge,
       farm_steps: farmSteps(s.p, s.age, s.tier, flags),
     };
   });
@@ -751,6 +801,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
         category,
         rows: rows.length,
         peers: multiples.get(category)?.peers ?? 0,
+        credibility: multiples.get(category)?.credibility ?? 0,
         multiple: multiples.get(category)?.multiple ?? globalMultiple,
         median_ev_usd: Math.round(median(rows.map((r) => r.implied_value_usd))),
         top_slug: rows[0]!.slug,
