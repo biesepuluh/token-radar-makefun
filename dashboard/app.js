@@ -1,7 +1,6 @@
-// Launch EV Radar dashboard. Reads window.RADAR (data.js, written by main.ts from the same
-// board as board.json) and renders the ranked board, top picks, charts, a filterable table
-// and a per-protocol detail drawer with the full model breakdown and farm plan.
-// No network: every byte shown comes from data.js; there are no external requests to make.
+// Launch EV Radar dashboard: reads window.RADAR (data.js, written by main.ts from the same
+// board as board.json); renders top picks with their farms, the filterable board, a model
+// audit with worked arithmetic, charts, and a detail drawer per protocol. No network.
 (function () {
   'use strict';
   var DATA = window.RADAR;
@@ -78,6 +77,7 @@
     if (params.get('tier')) state.tier = params.get('tier');
     if (params.get('sort')) state.sort = params.get('sort');
     if (params.get('p')) state.selected = params.get('p');
+    if (params.get('view')) state.view = params.get('view');
     if (params.get('tier') || params.get('cat') || params.get('q') || params.get('chain')) state.scrollToBoard = true;
   }
   function writeHash() {
@@ -126,7 +126,7 @@
     });
   }
 
-  // ---------------------------------------------------------- header, hero, methodology
+  // ---------------------------------------------------------- header, hero, audit
   function topBar() {
     return el('header', { class: 'top' },
       el('div', { class: 'brand' },
@@ -140,10 +140,10 @@
         el('span', { class: 'pill' }, 'Source ', el('b', { text: 'DefiLlama index' }))));
   }
   function hero() {
-    return el('section', { class: 'hero' },
+    return el('section', { class: 'hero compact' },
       el('div', null,
         el('h1', null, 'Which pre-token protocols are ', el('em', { text: 'worth farming' }), '?'),
-        el('p', { text: 'Every protocol in the snapshot that records no token, ranked by expected value: what a launch could be worth, how likely a launch looks, and how much of it a farmer can realistically capture. Each row carries a concrete farm plan with costs and times.' }),
+        el('p', { text: 'All ' + DATA.board_size + ' protocols that record no token, ranked by expected value, each with a farm plan that states its capital, hold and exit rule. The board is below; the model audit after it shows every input.' }),
         el('div', { class: 'formula-line' },
           el('span', { class: 'f-fdv', text: 'Implied FDV' }), ' x ',
           el('span', { class: 'f-p', text: 'P(launch)' }), ' x ',
@@ -163,18 +163,65 @@
     }
     return el('section', { class: 'method', 'aria-label': 'How expected value is computed' },
       card('#b79cff', '1 · Implied FDV',
-        'TVL x category multiple x size factor. Multiples are measured from the snapshot\u2019s own token-bearing peers: each category\u2019s median mcap/TVL, winsorized and shrunk toward the market median (' + DATA.global_multiple + 'x), then lifted x' + m.fdv_uplift + ' from circulating mcap to launch FDV. A size factor (' + m.size_floor + 'x at $5M rising to 1x at $500M+) keeps small protocols from absurd valuations.'),
+        'TVL x category multiple x size factor. Multiples are measured from the snapshot\u2019s own token-bearing peers: each category\u2019s median mcap/TVL, winsorized and shrunk toward the market median (' + DATA.global_multiple + 'x), then lifted x' + m.fdv_uplift + ' from circulating mcap to launch FDV. Every detail view also shows the FDV at the market multiple, so a multiple resting on one peer reads as a range, not a promise.'),
       card('#7dd3fc', '2 · P(launch)',
-        'A weighted score from snapshot fields only: category propensity (DEXs, derivatives and prediction markets launch most; bridges and staking products least), protocol size, age with no token (the 1\u20132 year sweet spot scores highest), 7-day momentum, and chain footprint. Bridge/staking "adjacent" protocols take a x' + m.adjacent_p_haircut + ' haircut: their value may accrue to a parent or chain token.',
+        'A weighted score from snapshot fields only. Category propensity is empirical: the share of the snapshot\u2019s protocols in that category already recording a token, shrunk toward the market rate (' + fmtProb(DATA.global_token_rate) + '), blended 55% data / 45% stated prior. Risk curators record a token in only 5 of 39 snapshot protocols, so their propensity is pulled to 36% however large their TVL. Size, age (1\u20132y sweet spot), dampened 7-day momentum and chains complete it; bridge/staking, versioned and token-parent sub-brands take stated haircuts.',
         el('div', { class: 'weights', text: 'category ' + w.category + ' · size ' + w.size + ' · age ' + w.age + ' · momentum ' + w.momentum + ' · chains ' + w.chains })),
       card('#3ddc97', '3 · Farmability',
-        'A dilution discount: a $2B protocol splits any airdrop across far more wallets than a $10M one, hot momentum draws crowds, and RWA, chain and payment categories add KYC or activity friction. EV = FDV x P(launch) x farmability is the board\u2019s ranking value; the detail view shows every component.'));
+        'What a farmer can capture: a dilution discount (a $2B protocol splits any airdrop across far more wallets than a $10M one), a heat discount, category friction (RWA KYC, chain activity), and a x' + m.accrual_haircut + ' value-accrual factor for curators and allocators, whose TVL is vault assets managed for others: a token would claim fees on that AUM, not the AUM itself. EV = FDV x P(launch) x farmability ranks the board.'));
+  }
+  function audit() {
+    var top = DATA.rows[0], tm = top.model;
+    var worked = el('div', { class: 'panel audit-worked' },
+      el('h3', { text: 'Worked example: #' + top.rank + ' ' + top.name }),
+      el('p', { class: 'note', text: 'Every number below is recomputed from the snapshot fields on this row; open the row and the page re-derives the same EV.' }),
+      el('div', { class: 'eq-block' },
+        el('div', null, 'FDV = TVL ', el('b', { text: fmtUsd(top.tvl_usd) }), ' x multiple ', el('b', { text: tm.multiple.toFixed(2) + 'x' }), ' (' + tm.peer_count + ' peer' + (tm.peer_count === 1 ? '' : 's') + ') x size ', el('b', { text: tm.size_factor.toFixed(2) + 'x' }), ' = ', el('b', { text: fmtUsd(tm.fdv_usd) }), '  ·  at the market multiple: ', el('b', { text: fmtUsd(tm.fdv_at_global_usd) })),
+        el('div', null, 'P(launch) = .30 x category ', el('b', { text: fmtProb(tm.p_category) }), ' (prior ', el('b', { text: fmtProb(tm.p_category_prior) }), ', snapshot ', el('b', { text: fmtProb(tm.p_category_empirical) }), ') + .25 x size ', el('b', { text: fmtProb(tm.p_size) }), ' + .20 x age ', el('b', { text: fmtProb(tm.p_age) }), ' + .15 x momentum ', el('b', { text: fmtProb(tm.p_momentum) }), ' + .10 x chains ', el('b', { text: fmtProb(tm.p_chains) }), tm.tier_haircut < 1 ? ' x haircut ' + tm.tier_haircut : '', ' = ', el('b', { text: fmtProb(tm.p_launch) })),
+        el('div', null, 'EV = ', el('b', { text: fmtUsd(tm.fdv_usd) }), ' x ', el('b', { text: fmtProb(tm.p_launch) }), ' x farmability ', el('b', { text: tm.farmability.toFixed(2) }), (tm.accrual < 1 ? ' (incl. x' + tm.accrual + ' accrual)' : ''), ' = ', el('b', { text: fmtUsd(top.implied_value_usd) }))));
+    var body = el('tbody');
+    DATA.categories.slice(0, 12).forEach(function (c) {
+      body.appendChild(el('tr', null,
+        el('td', { text: c.category }),
+        el('td', { class: 'num', text: c.snapshot_token_recorded + ' / ' + c.snapshot_protocols }),
+        el('td', { class: 'num', text: fmtProb(c.propensity_empirical) }),
+        el('td', { class: 'num', text: fmtProb(c.propensity_prior) }),
+        el('td', { class: 'num', text: fmtProb(c.propensity) }),
+        el('td', { class: 'num', text: c.multiple.toFixed(2) + 'x' }),
+        el('td', { class: 'num', text: String(c.peers) })));
+    });
+    var table = el('div', { class: 'panel' },
+      el('h3', { text: 'Category propensity: snapshot first, prior second' }),
+      el('p', { class: 'note', text: 'Token-recorded counts are the snapshot\u2019s own. The empirical column is shrunk toward the ' + fmtProb(DATA.global_token_rate) + ' market rate; the blended column is what P(launch) uses. A token can lift a protocol\u2019s TVL into the snapshot, so the raw rate overstates launch chances: shrinkage plus the prior blend is the stated correction, and no category is scored on its name.' }),
+      el('div', { class: 'table-wrap' }, el('table', null,
+        el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { text: 'Token recorded' }), el('th', { text: 'Empirical' }), el('th', { text: 'Prior' }), el('th', { text: 'Used' }), el('th', { text: 'FDV mult.' }), el('th', { text: 'Peers' }))),
+        body)));
+    var limits = el('div', { class: 'panel' },
+      el('h3', { text: 'What would change this ranking' }),
+      el('ul', { class: 'limits' },
+        el('li', { text: 'Momentum is one 7-day window, dampened to move P(launch) by at most 4 points: a protocol whose TVL merely had a good week cannot buy the top of the board, and the -8% / +35% flags use the same thresholds as the score.' }),
+        el('li', { text: 'Thin peer bases are flagged on the row: where a category has under 3 token-bearing peers, the at-market-multiple FDV in the detail view is the honest range, and shrinkage already pulls the multiple toward the market.' }),
+        el('li', { text: 'Curators and allocators keep the top ranks on sheer AUM even after the accrual discount and their low empirical propensity; if their fee take proved thinner than x' + DATA.model.accrual_haircut + ' assumes, the next non-curator (rank 5) is the first beneficiary. The board shows the discount instead of hiding it.' }),
+        el('li', { text: 'The snapshot is sealed at ' + DATA.as_of + ': "records no token" is its record, not proof. A protocol that has since launched is a stale row, which is why every farm plan starts by checking the protocol\u2019s own page.' })));
+    return el('section', { id: 'audit' },
+      el('div', { class: 'section-head' },
+        el('h2', { text: 'Model audit' }),
+        el('p', { text: 'The ranking is only as good as its inputs. Here they are, with the arithmetic for the top row and the limits stated plainly.' })),
+      methodology(),
+      el('div', { class: 'audit-grid' }, worked, limits),
+      table);
   }
 
   // ---------------------------------------------------------- top picks
+  function firstAction(r) {
+    var s = r.farm_steps[1] || r.farm_steps[0] || '';
+    var p = parseStep(s);
+    var text = p.action.replace(/^Day [^:]*:\s*/, '').replace(/^Day [^,]*,\s*/, '');
+    return text.length > 150 ? text.slice(0, 147) + '...' : text;
+  }
   function picks() {
-    var top = DATA.rows.slice(0, 10);
-    var grid = el('div', { class: 'picks' });
+    var top = DATA.rows.slice(0, 5);
+    var grid = el('div', { class: 'picks top5' });
     top.forEach(function (r) {
       var mom = r.change_7d === null ? 'n/a' : fmtPct(r.change_7d);
       grid.appendChild(el('button', {
@@ -191,14 +238,18 @@
           bar(r.model.p_launch),
           el('div', { class: 'row', style: 'margin-top:6px' }, el('span', { text: 'Farmability' }), el('b', { text: r.model.farmability.toFixed(2) })),
           bar(r.model.farmability, 'farm')),
-        el('div', { style: 'margin-top:9px;display:flex;gap:6px;flex-wrap:wrap' },
+        el('div', { class: 'farm-line' },
+          el('span', { class: 'farm-k', text: 'Farm' }),
+          el('span', { text: r.farm_summary + ' · ' + r.farm_steps.length + ' steps' })),
+        el('p', { class: 'first-action', text: firstAction(r) }),
+        el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap' },
           el('span', { class: 'chip', text: 'FDV ' + fmtUsd(r.model.fdv_usd) }),
           el('span', { class: 'chip ' + (r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg'), text: '7d ' + mom }))));
     });
     return el('section', null,
       el('div', { class: 'section-head' },
-        el('h2', { text: 'Top 10 picks' }),
-        el('p', { text: 'The highest expected values on the board. Open any pick for its score breakdown and farm plan.' })),
+        el('h2', { text: 'Top 5: farm these first' }),
+        el('p', { text: 'Highest expected values, with the farm each one asks for. The full board follows; every row opens its breakdown, capital tiers and day-by-day plan.' })),
       grid);
   }
 
@@ -353,6 +404,7 @@
         el('td', null, bar(r.model.p_launch), el('span', { class: 'num', text: fmtProb(r.model.p_launch) })),
         el('td', { class: 'num', text: r.model.farmability.toFixed(2) }),
         el('td', null, bar(r.implied_value_usd / maxEv, 'evbar'), el('span', { class: 'num', style: 'font-weight:800', text: fmtUsd(r.implied_value_usd) })),
+        el('td', { class: 'farmcell' }, el('span', { class: 'num', text: '$' + r.capital_usd }), el('span', { class: 'psub', text: r.hold_days + 'd hold · ' + r.farm_steps.length + ' steps' })),
         el('td', null, el('span', { class: 'score' + (r.model.score >= 70 ? ' hi' : ''), text: String(r.model.score) }))));
     });
     var panel = el('div', { class: 'table-panel' },
@@ -362,8 +414,8 @@
           el('thead', null, el('tr', null,
             sortHeader('ev', 'Rank'), sortHeader('name', 'Protocol'), sortHeader('tvl', 'TVL'),
             sortHeader('momentum', '7d'), sortHeader('age', 'Age'), sortHeader('fdv', 'Implied FDV'),
-            sortHeader('p', 'P(launch)'), el('th', { scope: 'col', text: 'Farm' }),
-            sortHeader('ev', 'Expected value'), sortHeader('score', 'Score'))),
+            sortHeader('p', 'P(launch)'), el('th', { scope: 'col', text: 'Farmability' }),
+            sortHeader('ev', 'Expected value'), el('th', { scope: 'col', text: 'Farm plan' }), sortHeader('score', 'Score'))),
           tbody)));
     if (list.length > state.shown) {
       panel.appendChild(el('div', { class: 'more' },
@@ -433,6 +485,7 @@
     drawer.appendChild(el('div', { class: 'why', text: whyRank(r) }));
     var pSec = el('section', { class: 'd-sec' }, el('h3', { text: 'P(launch) breakdown' }));
     pSec.appendChild(compRow('Category (' + w.category + ')', m.p_category, fmtProb(m.p_category)));
+    pSec.appendChild(el('p', { class: 'sub', text: 'Category propensity blends the snapshot\u2019s token-recorded rate for ' + (r.category || 'Other') + ' (' + fmtProb(m.p_category_empirical) + ' after shrinkage) with a stated prior (' + fmtProb(m.p_category_prior) + '): 55% data, 45% prior.' }));
     pSec.appendChild(compRow('Size (' + w.size + ')', m.p_size, fmtProb(m.p_size)));
     pSec.appendChild(compRow('Age (' + w.age + ')', m.p_age, fmtProb(m.p_age)));
     pSec.appendChild(compRow('Momentum (' + w.momentum + ')', m.p_momentum, fmtProb(m.p_momentum)));
@@ -444,6 +497,7 @@
     fSec.appendChild(el('div', { class: 'facts-grid' },
       el('div', { class: 'fact' }, el('span', { text: 'TVL' }), el('b', { text: fmtUsd(r.tvl_usd) })),
       el('div', { class: 'fact' }, el('span', { text: 'Category multiple' }), el('b', { text: m.multiple.toFixed(2) + 'x' })),
+      el('div', { class: 'fact' }, el('span', { text: 'FDV at market multiple' }), el('b', { text: fmtUsd(m.fdv_at_global_usd) })),
       el('div', { class: 'fact' }, el('span', { text: 'Peers measured' }), el('b', { text: String(m.peer_count) })),
       el('div', { class: 'fact' }, el('span', { text: 'Size factor' }), el('b', { text: m.size_factor.toFixed(2) + 'x' })),
       el('div', { class: 'fact' }, el('span', { text: '7d momentum' }), el('b', { class: r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg', text: fmtPct(r.change_7d) })),
@@ -458,6 +512,26 @@
       rSec.appendChild(el('ul', { class: 'flags' }, el('li', { class: 'ok', text: 'No flags from the snapshot fields: momentum, age, chains and crowding all read clean.' })));
     }
     drawer.appendChild(rSec);
+    var sensSec = el('section', { class: 'd-sec' }, el('h3', { text: 'What could make this wrong' }));
+    var evAtGlobal = Math.max(1, Math.round(m.fdv_at_global_usd * m.p_launch * m.farmability));
+    var evNoAccrual = m.accrual < 1 ? Math.max(1, Math.round(r.implied_value_usd / m.accrual)) : null;
+    var sensLines = [
+      'At the market-wide FDV multiple (' + DATA.global_multiple + 'x) this row\u2019s EV would be ' + fmtUsd(evAtGlobal) + ' instead of ' + fmtUsd(r.implied_value_usd) + (m.peer_count < 3 ? ': with only ' + m.peer_count + ' peer' + (m.peer_count === 1 ? '' : 's') + ' behind its category multiple, that range is the honest uncertainty.' : '.'),
+    ];
+    if (evNoAccrual) sensLines.push('Without the x' + m.accrual + ' curator accrual discount, EV would read ' + fmtUsd(evNoAccrual) + '; the discount stays because a curator token claims fees on AUM, not the AUM.');
+    if (m.tier_haircut < 1) sensLines.push('P(launch) already carries a x' + m.tier_haircut + ' haircut (adjacent, versioned or token-parent economics); removing it would overstate this row against protocols that would issue their own token.');
+    var neighbours = DATA.rows.filter(function (x) { return (x.category || 'Other') === (r.category || 'Other') && x.slug !== r.slug; }).slice(0, 3);
+    if (neighbours.length) sensLines.push('Same-category alternatives on the board: ' + neighbours.map(function (x) { return '#' + x.rank + ' ' + x.name + ' (' + fmtUsd(x.implied_value_usd) + ')'; }).join(', ') + '. Farming one category twice concentrates the same launch bet.');
+    sensSec.appendChild(el('ul', { class: 'flags sens' }, sensLines.map(function (t) { return el('li', { text: t }); })));
+    drawer.appendChild(sensSec);
+    var tSec = el('section', { class: 'd-sec' }, el('h3', { text: 'Capital tiers' }));
+    var starter = Math.max(25, Math.round(r.capital_usd / 3)), conviction = r.capital_usd * 4;
+    tSec.appendChild(el('div', { class: 'facts-grid tiers' },
+      el('div', { class: 'fact' }, el('span', { text: 'Starter' }), el('b', { text: '$' + starter }), el('span', { class: 'sub', text: 'learn the app, minimal exposure' })),
+      el('div', { class: 'fact' }, el('span', { text: 'Core (plan)' }), el('b', { text: '$' + r.capital_usd }), el('span', { class: 'sub', text: r.hold_days + '-day hold, weekly touches' })),
+      el('div', { class: 'fact' }, el('span', { text: 'Conviction' }), el('b', { text: '$' + conviction }), el('span', { class: 'sub', text: 'only after the day-8 touch checks out' }))));
+    tSec.appendChild(el('p', { class: 'sub', style: 'margin-top:8px', text: 'Tiers buy presence across snapshot windows, not rank: eligibility is usually duration- and activity-weighted, and farmability already prices this protocol\u2019s crowding.' }));
+    drawer.appendChild(tSec);
     var sSec = el('section', { class: 'd-sec' }, el('h3', { text: 'Farm plan' }));
     var ol = el('ol', { class: 'steps' });
     r.farm_steps.forEach(function (s) {
@@ -470,11 +544,14 @@
     sSec.appendChild(ol);
     sSec.appendChild(el('p', { class: 'sub', style: 'margin-top:10px', text: 'Plans are generated from the protocol\u2019s category, chains, TVL tier and age — the same steps board.json carries for this row. An airdrop is never guaranteed; farm only capital you can leave deployed for the full hold.' }));
     drawer.appendChild(sSec);
+    // Reader order: what to do (tiers, plan) before how the score was derived.
+    [tSec, sSec, pSec, fSec, rSec, sensSec].forEach(function (sec) { drawer.appendChild(sec); });
     scrim.classList.add('open');
     drawer.classList.add('open');
     drawer.scrollTop = 0;
     var closeBtn = drawer.querySelector('.close');
-    if (closeBtn) closeBtn.focus();
+    if (closeBtn) closeBtn.focus({ preventScroll: true });
+    drawer.scrollTop = 0;
     renderBoard();
   }
   function closeDetail() {
@@ -548,15 +625,15 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(topBar());
     shell.appendChild(hero());
-    shell.appendChild(methodology());
     shell.appendChild(picks());
-    shell.appendChild(charts());
     shell.appendChild(el('div', { class: 'section-head' },
       el('h2', { text: 'The board' }),
-      el('p', { text: DATA.board_size + ' protocols that record no token: all ' + DATA.watchlist_size + ' watchlist protocols, ' + DATA.early_size + ' early protocols below the $50M floor, and ' + DATA.adjacent_size + ' adjacent bridge/staking protocols ranked with a haircut. Filter, sort, and open any row.' })));
+      el('p', { text: DATA.board_size + ' protocols that record no token: all ' + DATA.watchlist_size + ' watchlist protocols, ' + DATA.early_size + ' early protocols below the $50M floor, and ' + DATA.adjacent_size + ' adjacent bridge/staking protocols ranked with a haircut. Every row states its farm capital and hold; open one for the full plan.' })));
     shell.appendChild(controls());
     var slot = el('div', { id: 'board-slot' });
     shell.appendChild(slot);
+    shell.appendChild(audit());
+    shell.appendChild(charts());
     shell.appendChild(safety());
     shell.appendChild(peers());
     shell.appendChild(footer());
@@ -570,6 +647,11 @@
       state.scrollToBoard = false;
       var c = document.getElementById('board-controls');
       if (c) c.scrollIntoView();
+    }
+    if (state.view) {
+      var v = document.getElementById(state.view);
+      if (v) v.scrollIntoView();
+      state.view = null;
     }
   }
   readHash();

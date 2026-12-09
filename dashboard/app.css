@@ -1,5 +1,4 @@
-/* Launch EV Radar — dark instrument theme. No webfonts, no images, no network: system type,
-   CSS-drawn marks and bars only, so the page renders identically offline. */
+/* Launch EV Radar: dark instrument theme, system type, no network. */
 :root{
   --bg:#070b14; --bg2:#0b1120; --panel:#0e1628; --panel2:#111c33; --line:#1d2a47; --line2:#27375c;
   --ink:#e8eefc; --muted:#93a4c7; --faint:#64769c; --accent:#3ddc97; --accent2:#7dd3fc;
@@ -182,5 +181,30 @@ td .bar{width:74px;display:inline-block;vertical-align:middle;margin-right:8px}
 footer{margin-top:44px;border-top:1px solid var(--line);padding-top:18px;color:var(--faint);font-size:12.5px;display:grid;gap:6px}
 footer b{color:var(--muted)}
 
-@media (max-width:1060px){.picks{grid-template-columns:repeat(3,1fr)}.charts,.peers{grid-template-columns:1fr}.hero{grid-template-columns:1fr}}
-@media (max-width:680px){.picks{grid-template-columns:1fr 1fr}.method,.safe{grid-template-columns:1fr}.hero h1{font-size:27px}.stats{grid-template-columns:1fr 1fr}}
+/* ---------- v3: board-first layout, farm lines, model audit ---------- */
+.hero.compact{padding:12px 0 0}
+.hero.compact h1{font-size:26px}
+.hero.compact p{margin-top:7px;font-size:14px}
+.hero.compact .formula-line{margin-top:11px;padding:7px 12px}
+.hero.compact .stat b{font-size:19px}
+.hero.compact .stat{padding:9px 13px}
+.picks.top5 .pick{padding:11px 13px 10px}
+.picks.top5 .pick .ev{font-size:19px}
+.first-action{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.picks.top5 .pick{display:flex;flex-direction:column}
+.farm-line{display:flex;gap:7px;align-items:center;margin-top:10px;background:#0f241c;border:1px solid rgba(61,220,151,.35);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:650;color:#a7f3d0}
+.farm-k{font-size:10px;font-weight:850;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.first-action{color:var(--muted);font-size:12px;line-height:1.5;margin:8px 0 0}
+td.farmcell .psub{display:block}
+.audit-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:12px;margin-top:12px}
+.eq-block{font-family:var(--mono);font-size:12.5px;line-height:1.9;color:var(--muted);background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.eq-block b{color:var(--ink)}
+.limits{margin:0;padding-left:18px;color:var(--muted);font-size:13px;display:grid;gap:8px}
+.flags.sens li{background:#0f1f2e;border-color:#1d3a4d;color:#cdeffd}
+.facts-grid.tiers{grid-template-columns:repeat(3,1fr)}
+.fact .sub{display:block;margin-top:3px;font-size:11.5px}
+#audit .panel{margin-top:12px}
+#audit table{min-width:0}
+
+@media (max-width:1060px){.picks{grid-template-columns:repeat(3,1fr)}.charts,.peers,.audit-grid{grid-template-columns:1fr}.hero{grid-template-columns:1fr}}
+@media (max-width:680px){.picks{grid-template-columns:1fr 1fr}.method,.safe{grid-template-columns:1fr}.hero h1{font-size:27px}.stats{grid-template-columns:1fr 1fr}.facts-grid.tiers{grid-template-columns:1fr}}
