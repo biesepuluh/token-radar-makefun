@@ -1,9 +1,10 @@
-// Launch EV Radar v4: a token-radar-01 entry (Node 22, standard library only, deterministic).
+// Launch EV Radar v5: a token-radar-01 entry (Node 22, standard library only, deterministic).
 //
 // Reads the sealed snapshot at /input/snapshot.json (or --input <file|dir>), scores every
 // protocol that records no token with the expected-value model in lib/model.ts
 // (EV = implied FDV x P(launch) x farmability; category multiples measured from the snapshot's
-// own token-bearing peers with credibility-weighted shrinkage), writes the ranked board to
+// own token-bearing peers with credibility-weighted shrinkage, decompressed partway in v5 so
+// credible category differences show while a lone small peer still cannot set a price), writes the ranked board to
 // /output/board.json and the dashboard's data to /output/data.js, copies dashboard/ and
 // screenshots/ to /output, and writes /output/dossier.json with buildDossier from
 // vendor/makefun-board.ts.
@@ -82,5 +83,6 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 process.stdout.write(
   `token radar: scanned ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows ranked by expected value (${radar.early_size} early below the floor, ${radar.adjacent_size} adjacent, ${radar.live_size} live peers shown)\n` +
+    `token radar: model ${radar.model_version}, market multiple ${radar.global_multiple}x, top row ${board[0]!.name} at $${board[0]!.implied_value_usd.toLocaleString('en-US')} implied value\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

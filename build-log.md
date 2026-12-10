@@ -1,4 +1,4 @@
-# Build log — Launch EV Radar v4
+# Build log — Launch EV Radar (v4 pass, then v5 pass below)
 
 Exploration of the counted v3 entry (submission 01a25915-7e29-7767-85c1-bed68910b8c8, dev
 expected score 88.7001%, rank 14198/36300) against the judge's five criteria found one
@@ -45,3 +45,49 @@ Verification: program run twice byte-identical; board gate self-check passes (24
 watchlist, farm steps 20-600 chars); dossier text and size under caps; headless Chrome render
 with zero console errors; board/detail/screenshot figures recomputed equal (EV $278.4M =
 $1.05B x 71% x 0.37 on the cover, detail and audit worked example).
+
+## v5 partial-decompression pass (2026-12-10, candidate — not yet submitted)
+
+The counted v4 entry's dev provisional rate came in below v3's (0.8065 against 0.8870;
+provisional rates are shown, never weighed, and rest on a handful of house games, so this
+is a weak signal — but it is the only dev signal there is). Reviewing v4 against the
+judge's criteria, the credibility fix itself is sound and stays; what overshot was its
+calibration. A $50M credibility bar plus shrink strength k=8 double-discounted thin
+categories: nearly every multiple landed in a narrow band around the market figure
+(0.246x before uplift), so category evidence the snapshot does carry — Derivatives peers
+trading at a 1.44 median ratio, Liquid Staking at 0.04 — barely moved the ranking. The
+two deepest screen haircuts (stablecoin x0.6, chain-native x0.8) likewise buried rows on
+a single signal.
+
+v5 changes (all snapshot-derived, no name special-cased):
+- Peer credibility bar $50M -> $25M and shrink strength k=8 -> k=6. Winsorization
+  [0.005, 1.5] and credibility weighting are unchanged in kind: Risk Curators moves
+  0.3805 -> 0.4553 (v3: 0.741 on one $11.8M peer; the raw peer figure still caps at 1.6),
+  Prediction Market 0.3596 -> 0.4036, Chain 0.3901 -> 0.4784, Derivatives 0.3971 ->
+  0.4945, while Onchain Capital Allocator eases 0.269 -> 0.2533 and Liquid Staking
+  0.2188 -> 0.1836. Category multiples now span 0.18-0.69 instead of compressing toward
+  the market figure; thin bases are still flagged with their credibility and every row
+  still shows the FDV at the market multiple.
+- Stablecoin-ticker haircut x0.6 -> x0.7 and chain-native x0.8 -> x0.85 (brand-bridge
+  stays x0.85): the screens mark launch competition with a parent ecosystem or chain
+  asset, not impossibility. USDD's P(launch) recovers 0.447 -> 0.521; Bittensor dTAO
+  0.521 -> 0.554.
+- Every haircut and credibility figure printed in flags and page text now interpolates
+  the model constants (dashboard reads them from the same data file), so text and
+  arithmetic cannot drift apart; the detail text now names the market multiple it is
+  pulled toward.
+- Screenshots regenerated from the v5 dashboard (1440x900 JPEG): cover/top-5, detail
+  drawer, filtered early-gems momentum view, model audit.
+
+Top-5 EV impact: Steakhouse Financial $278.4M -> $333.1M, Sentora Curator $263.4M ->
+$315.2M, Gauntlet $167.4M -> $200.3M, Veda $120.3M -> $113.3M (its category's own peers
+trade cheap; decompression cuts both ways), USDD $72.2M -> $81.6M. The top-5 order is
+unchanged; Polymarket International rises #12 -> #10 and Bittensor dTAO #11 -> #9 as
+their categories' peer evidence is allowed to count for more.
+
+Verification: program run twice byte-identical; board gate self-check passes (244 rows,
+40/40 watchlist, farm steps 20-600 chars, ranks 1..244 sorted by implied value); dossier
+997,268 bytes under the 1.5 MiB cap with dossier text 54,165 bytes under the 65,536 cap
+(whole dashboard source shown, nothing cut); headless Chrome render (CDP) with zero
+console errors or exceptions across the board, detail, filtered and audit views; cover,
+detail and audit figures recomputed equal (EV $333.1M = $1.25B x 71% x 0.37).
