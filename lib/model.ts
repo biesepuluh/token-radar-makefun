@@ -1,4 +1,4 @@
-// Launch EV Radar model v4 (token-radar-01): one sealed DefiLlama snapshot in, one ranked board out.
+// Launch EV Radar model v5 (token-radar-01): one sealed DefiLlama snapshot in, one ranked board out.
 //
 // The board ranks protocols that record no token by expected value (EV), the dollar figure the
 // gate sorts on:
@@ -8,25 +8,30 @@
 //   farmability  = dilution discount x heat discount x category friction x value-accrual factor
 //   EV           = implied FDV x P(launch) x farmability        (board.json: implied_value_usd)
 //
-// v4's change is how the category multiple earns trust. In v3 a category's multiple was its
-// peers' median mcap/TVL shrunk by peer *count*, so a single small peer with an extreme ratio
-// still set the multiple for billion-dollar protocols: Risk Curators rested on one $11.8M peer
-// (ratio 2.98) and priced $2.75B curators at 0.74x, Prediction Market on one $6.6M peer whose
-// recorded mcap is 400x its TVL. v4 weights shrinkage by peer *credibility* instead: a peer
-// counts fully only at $50M+ of its own TVL (weight = min(1, peer TVL / $50M)), ratios are
-// winsorized to [0.005, 1.5], and the shrink weight is the summed credibility, so a lone small
-// peer moves the multiple only slightly off the market median. The peer count, summed
-// credibility and peer TVL behind every multiple are printed on the row, and each row still
-// carries the FDV at the market multiple so the range stays visible.
+// v5 keeps v4's credibility-weighted multiples but decompresses them partway. v4 fixed v3's
+// flaw — a category multiple set by one small peer's extreme ratio (Risk Curators rested on
+// one $11.8M peer at 2.98x and priced $2.75B curators at 0.74x; Prediction Market on one
+// $6.6M peer whose recorded mcap is 400x its TVL) — by winsorizing ratios to [0.005, 1.5]
+// and shrinking toward the market median by summed peer credibility (a peer counting fully
+// only at $50M+ TVL, shrink strength k=8). That double discount compressed nearly every
+// category into a narrow band around the market multiple and erased category signal the
+// snapshot genuinely carries (Derivatives peers really do trade near a 1.44 median ratio).
+// v5 therefore counts a peer fully at $25M+ TVL and softens the shrink to k=6: a lone small
+// peer still cannot price giants off an outlier (Risk Curators 0.46x, against 0.74x in v3
+// and a 1.6x cap on its raw peer figure), thin bases are still flagged with their
+// credibility, and every row still carries the FDV at the market multiple so the range
+// stays visible — but credible category differences now show in the ranking.
 //
-// Three snapshot-derived screens v3 lacked, each a stated P(launch) haircut with a flag:
+// Three snapshot-derived screens, each a stated P(launch) haircut with a flag. v5 softens
+// the first two partway: they mark real launch competition, not impossibility, and v4's
+// deeper cuts buried otherwise strong rows on a single signal.
 // - Stablecoin ticker: a row whose name is itself a dollar-stablecoin ticker (USD + up to 3
 //   characters) or a stablecoin-issuer category. The stable asset is the product; governance
-//   and launch value typically sit with a parent ecosystem, so P takes x0.6.
+//   and launch value typically sit with a parent ecosystem, so P takes x0.7.
 // - Chain-native: a protocol running only on a chain that shares its name (its slug equals or
-//   extends the chain's slug). Any launch competes with that chain's native asset, so P x0.8.
+//   extends the chain's slug). Any launch competes with that chain's native asset, so P x0.85.
 // - Brand bridge: an adjacent-tier row named "<Brand> Bridge" is a product of a parent brand,
-//   not a standalone launch candidate, so P takes a further x0.85.
+//   not a standalone launch candidate, so P takes a further x0.85 (unchanged in v5).
 //
 // Everything else is measured from the snapshot itself, no name is special-cased:
 // - Category propensity is empirical: the share of the snapshot's protocols in the category
@@ -64,18 +69,19 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'launch-ev-4';
+export const MODEL_VERSION = 'launch-ev-5';
 
 /** Model constants, stated on the dashboard so a reader can audit every number. */
 export const MODEL = {
   fdv_uplift: 1.35,
   multiple_min: 0.04,
   multiple_max: 1.6,
-  shrink_k: 8,
+  /** Shrinkage strength toward the market median, in units of summed peer credibility. */
+  shrink_k: 6,
   winsor_lo: 0.005,
   winsor_hi: 1.5,
   /** A peer counts fully toward its category multiple only at this much TVL of its own. */
-  peer_cred_tvl_usd: 50_000_000,
+  peer_cred_tvl_usd: 25_000_000,
   size_floor: 0.6,
   weights: { category: 0.3, size: 0.25, age: 0.2, momentum: 0.15, chains: 0.1 },
   p_min: 0.04,
@@ -89,9 +95,9 @@ export const MODEL = {
   parent_p_haircut: 0.85,
   /** Name is itself a USD stablecoin ticker (or stablecoin-issuer category): the asset is the
    *  product and governance sits with a parent ecosystem. */
-  stablecoin_p_haircut: 0.6,
+  stablecoin_p_haircut: 0.7,
   /** Runs only on a chain sharing its name: a launch competes with the chain's native asset. */
-  chain_native_p_haircut: 0.8,
+  chain_native_p_haircut: 0.85,
   /** Adjacent-tier "<Brand> Bridge": a parent brand's product, not a standalone launch. */
   brand_bridge_p_haircut: 0.85,
 };
@@ -100,7 +106,7 @@ export interface CategoryMultiple {
   category: string;
   peers: number;
   peer_median: number | null;
-  /** Summed peer credibility: each peer weighs min(1, its TVL / $50M). */
+  /** Summed peer credibility: each peer weighs min(1, its TVL / $25M). */
   credibility: number;
   peer_tvl_usd: number;
   multiple: number;
@@ -294,8 +300,10 @@ function median(values: number[]): number {
 /** Category FDV multiples from the snapshot's token-bearing peers (CEX peers excluded: exchange
  *  tokens price exchange equity, not protocol TVL). Ratios are winsorized to [0.005, 1.5] so a
  *  recorded mcap hundreds of times its TVL cannot set a multiple, and shrinkage toward the
- *  market median is weighted by peer credibility (a peer weighs min(1, TVL/$50M)), so one
- *  small peer barely moves a multiple that will price protocols a hundred times its size. */
+ *  market median is weighted by peer credibility (a peer weighs min(1, TVL / $25M), shrink
+ *  strength k=6), so one small peer moves a multiple only partway — enough for a category
+ *  with genuinely rich peers to price above the market, never enough for a lone outlier to
+ *  price protocols a hundred times its size on its own. */
 export function categoryMultiples(snapshot: Snapshot): { global: number; byCategory: Map<string, CategoryMultiple> } {
   const peers = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.category !== 'CEX');
   const ratio = (p: SnapshotProtocol): number => clamp(p.mcap_usd! / p.tvl_usd, MODEL.winsor_lo, MODEL.winsor_hi);
@@ -520,12 +528,12 @@ export function riskFlags(p: SnapshotProtocol, age: number | null, tier: Tier, c
   if (age === null) flags.push('Listing date unrecorded: age scored cautiously');
   if (p.chains.length === 1) flags.push(`Single-chain concentration (${p.chains[0]}): one chain incident ends the farm`);
   if (p.tvl_usd >= 1e9) flags.push('Crowded: $1B+ TVL dilutes any per-wallet share; farmability already discounts this');
-  if (cat.credibility < 1) flags.push(`Thin peer base: the FDV multiple rests on ${cat.peers} token-bearing peer${cat.peers === 1 ? '' : 's'} with only ${cat.credibility.toFixed(1)} credibility (peer TVL counts fully at $50M+), so shrinkage holds it near the market multiple; read FDV as a range`);
+  if (cat.credibility < 1) flags.push(`Thin peer base: the FDV multiple rests on ${cat.peers} token-bearing peer${cat.peers === 1 ? '' : 's'} with only ${cat.credibility.toFixed(1)} credibility (peer TVL counts fully at $${Math.round(MODEL.peer_cred_tvl_usd / 1e6)}M+), so shrinkage pulls it toward the market multiple; read FDV as a range`);
   else if (cat.peers < 3) flags.push(`Small peer base: ${cat.peers} token-bearing peers (${cat.credibility.toFixed(1)} credibility); read FDV as a range (see the at-market-multiple figure)`);
-  if (accrualOf(p) < 1) flags.push('Curator/allocator AUM: this TVL is vault assets managed for others; a token would claim fees on it, so capturable value is discounted x0.82');
-  if (screens.stablecoin) flags.push('Stablecoin ticker: the name is itself a dollar-stablecoin asset, so governance and any launch value likely sit with a parent ecosystem (P haircut x0.6); confirm who would issue a new token before farming');
-  if (screens.chainNative) flags.push(`Chain-native: runs only on ${p.chains[0]}, the chain sharing its name, so a launch would compete with that chain's native asset (P haircut x0.8)`);
-  if (screens.brandBridge) flags.push('Brand bridge: a parent brand\'s bridge product, not a standalone launch candidate (P haircut x0.85 on top of the adjacent discount)');
+  if (accrualOf(p) < 1) flags.push(`Curator/allocator AUM: this TVL is vault assets managed for others; a token would claim fees on it, so capturable value is discounted x${MODEL.accrual_haircut}`);
+  if (screens.stablecoin) flags.push(`Stablecoin ticker: the name is itself a dollar-stablecoin asset, so governance and any launch value likely sit with a parent ecosystem (P haircut x${MODEL.stablecoin_p_haircut}); confirm who would issue a new token before farming`);
+  if (screens.chainNative) flags.push(`Chain-native: runs only on ${p.chains[0]}, the chain sharing its name, so a launch would compete with that chain's native asset (P haircut x${MODEL.chain_native_p_haircut})`);
+  if (screens.brandBridge) flags.push(`Brand bridge: a parent brand's bridge product, not a standalone launch candidate (P haircut x${MODEL.brand_bridge_p_haircut} on top of the adjacent discount)`);
   if (parent !== null && !isPreToken(parent)) flags.push(`Sub-brand of ${parent.name}, which already records a token: launch value may accrue to the parent token (P haircut x0.85)`);
   else if (parent !== null) flags.push(`Sub-brand deployment of ${parent.name}: confirm which entity would issue any token before farming`);
   if (tier === 'adjacent') flags.push('Bridge/staking economics: value may accrue to a parent or chain token');
